@@ -969,6 +969,13 @@ window.__ModuleLoader__.load({
       }, [visibleItems.length])
 
       useEffect(() => {
+        if (open && query.trim() === '' && activeCaps.size === 0 && !favOnly && currentItem !== undefined) {
+          const curIdx = visibleItems.findIndex((entry) => entry.item.key === currentItem.key)
+          if (curIdx >= 0) {
+            setActiveIndex(curIdx)
+            return
+          }
+        }
         setActiveIndex(0)
       }, [query, activeCaps, favOnly, prefs.mode, managing, open])
 
@@ -981,6 +988,21 @@ window.__ModuleLoader__.load({
           el.scrollIntoView({ block: 'nearest' })
         }
       }, [activeIndex, open, managing, visibleItems.length])
+
+      // When the menu opens, center the currently selected model in the list
+      // so models above and below stay visible and easy to pick.
+      useLayoutEffect(() => {
+        if (!open || managing || teamView) return undefined
+        const host = listRef.current
+        if (!host) return undefined
+        const target = host.querySelector('[data-current="true"]') ?? host.querySelector('[data-highlight="true"]')
+        if (!target) return undefined
+        const hostRect = host.getBoundingClientRect()
+        const targetRect = target.getBoundingClientRect()
+        if (hostRect.height === 0 || targetRect.height === 0) return undefined
+        host.scrollTop += (targetRect.top - hostRect.top) - host.clientHeight / 2 + targetRect.height / 2
+        return undefined
+      }, [open])
 
       const effortReasoning = currentItem?.model.reasoning
       const effortLevels = useMemo(() => effortReasoning?.efforts ?? [], [effortReasoning])
@@ -1681,6 +1703,12 @@ window.__ModuleLoader__.load({
             'aria-expanded': open ? 'true' : 'false',
             onClick: () => {
               if (open) { closeMenu(true); return }
+              if (currentItem !== undefined) {
+                const curSec = sections.find((sec) => sec.items.some((it) => it.key === currentItem.key))
+                if (curSec !== undefined && prefs.collapsed[curSec.id]) {
+                  updatePrefs((prev) => ({ ...prev, collapsed: { ...prev.collapsed, [curSec.id]: false } }))
+                }
+              }
               setEffortOpen(false)
               setOpen(true)
               setManaging(false)
