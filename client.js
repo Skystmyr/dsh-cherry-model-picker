@@ -864,6 +864,32 @@ window.__ModuleLoader__.load({
           : allItems.find((item) => item.group.id === state.current.provider && item.model.id === state.current.model)
       ), [allItems, state.current])
 
+      const explicitSelection = modelSelectionProjection !== undefined
+        ? (modelSelectionProjection.next ?? null)
+        : (state.current ?? null)
+
+      const triggerItem = useMemo(() => (
+        explicitSelection === null
+          ? undefined
+          : allItems.find((item) => item.group.id === explicitSelection.provider && item.model.id === explicitSelection.model)
+      ), [allItems, explicitSelection])
+
+      const formatTriggerModelName = useCallback((item) => {
+        if (!item) return ''
+        let name = String(item.cleanName || item.rawName || '').trim()
+        const providerName = String(item.group?.provider?.name || '').trim()
+        if (providerName !== '') {
+          const escaped = providerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+          name = name.replace(new RegExp(`\\s*[·・•∙]\\s*${escaped}\\s*$`, 'i'), '').trim()
+        }
+        // Strip any remaining trailing source/channel suffix such as "· ChatGPT", "· Google AI Studio".
+        const dotMatch = /^(.+)\s+[·・•∙]\s+.+$/.exec(name)
+        if (dotMatch !== null && dotMatch[1].trim() !== '') {
+          name = dotMatch[1].trim()
+        }
+        return name || String(item.cleanName || item.rawName || '').trim()
+      }, [])
+
       const filteredItems = useMemo(() => {
         const q = query.trim().toLowerCase()
         return allItems.filter((item) => {
@@ -1329,8 +1355,9 @@ window.__ModuleLoader__.load({
         return translate('picker.empty')
       })()
 
-      const triggerTitle = currentItem
-        ? `${currentItem.group.provider.name} · ${currentItem.rawName}`
+      const triggerModelName = triggerItem ? formatTriggerModelName(triggerItem) : ''
+      const triggerTitle = triggerItem
+        ? triggerModelName
         : translate('picker.placeholder')
 
       const failures = Array.isArray(state.failures) ? state.failures : []
@@ -1704,8 +1731,7 @@ window.__ModuleLoader__.load({
               setSelectError(null)
             },
           },
-            currentItem ? h('span', { className: 'cmp_triggerDot', style: { background: currentItem.family.color } }) : null,
-            h('span', { className: 'cmp_triggerLabel' }, currentItem ? `${currentItem.cleanName}` : translate('picker.placeholder')),
+            h('span', { className: 'cmp_triggerLabel' }, triggerItem ? triggerModelName : translate('picker.placeholder')),
             busy
               ? h('span', { className: 'cmp_spinner' })
               : h('svg', { className: 'cmp_chevron', 'data-open': open ? 'true' : 'false', viewBox: '0 0 16 16', width: '12', height: '12', 'aria-hidden': true },
