@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Cherry model picker",
+    "description": "Replaces the composer model selector with a Cherry Studio style grouped picker supporting automatic family, provider, or custom keyword-rule grouping, capability filter pills (vision, audio, video, reasoning, tools, web, free), favorites, keyboard navigation, version-descending sorting, reasoning effort controls, and a built-in agent teamwork (agent-team) switch for multi-agent collaboration. Newly synced models land in their matching group automatically. Occupies the single conversation.input.model slot; disable other model picker plugins to avoid conflicts. Other extensions mounted on built-in conversation.input.model.options / pane sub-slots stay hidden while active."
+  }
+}

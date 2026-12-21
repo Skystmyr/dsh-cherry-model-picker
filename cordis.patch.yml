@@ -1,0 +1,4 @@
+- insert:
+    - id: cherry-model-picker
+      name: 'dsh-cherry-model-picker'
+      config: {}

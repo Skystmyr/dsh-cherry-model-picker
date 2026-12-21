@@ -1,0 +1,17 @@
+{
+  "name": "dsh-cherry-model-picker",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Cherry Studio style grouped model picker for DeepSeek Harness: automatic family grouping, capability filters, version-descending sort, custom persistent groups, and a built-in agent teamwork switch.",
+  "license": "MIT",
+  "author": "Skystmyr",
+  "keywords": ["deepseek-harness", "dsh", "dsh-plugin", "model-picker", "cherry-studio"],
+  "homepage": "https://github.com/Skystmyr/dsh-cherry-model-picker#readme",
+  "repository": {"type": "git", "url": "git+https://github.com/Skystmyr/dsh-cherry-model-picker.git"},
+  "bugs": {"url": "https://github.com/Skystmyr/dsh-cherry-model-picker/issues"},
+  "main": "./index.js",
+  "engines": {"dsh": "^0.3.0-rc.4"},
+  "exports": {".": "./index.js", "./client": "./client.js", "./cordis.patch.yml": "./cordis.patch.yml", "./package.json": "./package.json", "./locale/*.json": "./locale/*.json", "./icon": "./icon.svg"},
+  "files": ["index.js", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md", "LICENSE"],
+  "dsh": {"bundle": {"patch": "./cordis.patch.yml"}, "client": {"platform": "web", "immediately": true, "inject": ["@deepseek-ai/dsh-client-ui-conversation"]}}
+}
