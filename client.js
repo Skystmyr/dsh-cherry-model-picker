@@ -491,9 +491,8 @@ window.__ModuleLoader__.load({
 .cmp_trigger{border-radius:var(--dsw-radius-sm,6px);min-width:0;max-width:min(360px,45cqw);height:28px;color:var(--dsw-alias-label-secondary);cursor:pointer;background:transparent;border:none;outline:none;align-items:center;gap:5px;padding:0 6px 0 8px;font-size:13px;font-weight:400;line-height:20px;display:inline-flex;font-family:inherit}
 .cmp_trigger:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-label-primary) 8%,transparent);color:var(--dsw-alias-label-primary)}
 .cmp_trigger:disabled{color:var(--dsw-alias-state-idle-primary);cursor:default}
-.cmp_triggerCompactIcon{display:var(--dsh-composer-model-icon-display,none);align-items:center;justify-content:center;flex:none;color:var(--dsw-alias-label-primary)}
-.cmp_triggerDot{display:var(--dsh-composer-model-text-display,inline-block);width:7px;height:7px;border-radius:50%;flex:none}
-.cmp_triggerLabel{display:var(--dsh-composer-model-text-display,inline);text-overflow:ellipsis;white-space:nowrap;min-width:0;overflow:hidden}
+.cmp_triggerDot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:none}
+.cmp_triggerLabel{display:inline;text-overflow:ellipsis;white-space:nowrap;min-width:0;overflow:hidden}
 .cmp_chevron{color:var(--dsw-alias-label-secondary);flex:none;transition:transform .14s}
 .cmp_chevron[data-open="true"]{transform:rotate(180deg)}
 .cmp_menu{z-index:1100;width:392px;max-width:calc(100vw - 24px);max-height:min(540px,100vh - 88px);background-color:var(--dsw-alias-bg-base);background-image:linear-gradient(var(--dsw-alias-bg-overlay),var(--dsw-alias-bg-overlay));-webkit-backdrop-filter:blur(22px) saturate(125%);backdrop-filter:blur(22px) saturate(125%);border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,12px);box-shadow:var(--dsw-elevation-prominent,0 12px 32px rgba(0,0,0,.22));color:var(--dsw-alias-label-primary);flex-direction:column;display:flex;position:fixed;overflow:hidden;font-size:13px;transition:width .16s ease}
@@ -576,7 +575,7 @@ window.__ModuleLoader__.load({
 .cmp_spinner{width:10px;height:10px;border-radius:50%;border:1.5px solid currentColor;border-top-color:transparent;display:inline-block;animation:cmp_spin .7s linear infinite;flex:none}
 @keyframes cmp_spin{to{transform:rotate(360deg)}}
 .cmp_effort{position:relative;display:inline-flex;align-items:center;min-width:0;flex:none}
-.cmp_effortBtn{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 7px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;cursor:pointer;font-family:inherit;white-space:nowrap}
+.cmp_effortBtn{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 7px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;cursor:pointer;font-family:inherit;white-space:nowrap}
 .cmp_effortBtn:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-label-primary) 8%,transparent);color:var(--dsw-alias-label-primary)}
 .cmp_effortBtn:disabled{opacity:.55;cursor:default}
 .cmp_effortMenu{position:fixed;min-width:120px;max-width:calc(100vw - 24px);background-color:var(--dsw-alias-bg-base);background-image:linear-gradient(var(--dsw-alias-bg-overlay),var(--dsw-alias-bg-overlay));-webkit-backdrop-filter:blur(20px) saturate(120%);backdrop-filter:blur(20px) saturate(120%);border:1px solid var(--dsw-alias-border-l1);border-radius:8px;box-shadow:var(--dsw-elevation-prominent,0 8px 24px rgba(0,0,0,.22));padding:4px;z-index:1200;display:flex;flex-direction:column;gap:1px}
@@ -1313,25 +1312,9 @@ window.__ModuleLoader__.load({
         setConfirmReset(false)
       }, [confirmReset, updatePrefs])
 
-      const compactIconSvg = h('svg', {
-        width: 14,
-        height: 14,
-        viewBox: '0 0 16 16',
-        fill: 'none',
-        stroke: 'currentColor',
-        strokeWidth: '1.4',
-        strokeLinecap: 'round',
-        strokeLinejoin: 'round',
-        'aria-hidden': true,
-      },
-        h('rect', { x: '2', y: '2.5', width: '12', height: '4', rx: '1.5' }),
-        h('rect', { x: '2', y: '9.5', width: '12', height: '4', rx: '1.5' }),
-      )
-
       if (!available) {
         return h('div', { className: 'cmp_root', ref: rootRef },
           h('button', { type: 'button', className: 'cmp_trigger', disabled: true, title: translate('picker.unavailable') },
-            h('span', { className: 'cmp_triggerCompactIcon' }, compactIconSvg),
             h('span', { className: 'cmp_triggerLabel' }, translate('picker.placeholder')),
           ),
         )
@@ -1721,10 +1704,6 @@ window.__ModuleLoader__.load({
               setSelectError(null)
             },
           },
-            h('span', {
-              className: 'cmp_triggerCompactIcon',
-              style: currentItem ? { color: currentItem.family.color } : undefined,
-            }, compactIconSvg),
             currentItem ? h('span', { className: 'cmp_triggerDot', style: { background: currentItem.family.color } }) : null,
             h('span', { className: 'cmp_triggerLabel' }, currentItem ? `${currentItem.cleanName}` : translate('picker.placeholder')),
             busy
