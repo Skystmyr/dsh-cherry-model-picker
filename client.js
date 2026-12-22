@@ -50,6 +50,19 @@ window.__ModuleLoader__.load({
       'picker.manageGroups': '配置分组规则',
       'picker.backToList': '返回模型列表',
       'picker.expand': '切换面板宽度',
+      'picker.sortGroups': '排序',
+      'picker.sortGroupsTip': '自定义分组顺序',
+      'picker.sortTitle': '分组排序 · {mode}',
+      'picker.sortHint': '拖动 ⋮⋮ 或使用按钮调整顺序；未排序的新分组会自动排在后面。',
+      'picker.sortCustomHint': '调整后的顺序会同步到「自定义分组」和规则列表。',
+      'picker.sortDone': '完成',
+      'picker.sortTop': '置顶',
+      'picker.sortUp': '上移',
+      'picker.sortDown': '下移',
+      'picker.sortDrag': '拖动排序',
+      'picker.sortReset': '恢复默认排序',
+      'picker.sortConfirmReset': '确认恢复？',
+      'picker.sortEmpty': '当前模式下暂无可排序的分组。',
       'picker.newGroupName': '分组名称（如：主力编程）',
       'picker.newGroupRules': '自动匹配关键词（逗号分隔，如：claude, gpt-5, deepseek）',
       'picker.addGroup': '添加分组',
@@ -114,6 +127,19 @@ window.__ModuleLoader__.load({
       'picker.manageGroups': 'Configure groups',
       'picker.backToList': 'Back to models',
       'picker.expand': 'Toggle panel width',
+      'picker.sortGroups': 'Sort',
+      'picker.sortGroupsTip': 'Customize group order',
+      'picker.sortTitle': 'Sort groups · {mode}',
+      'picker.sortHint': 'Drag ⋮⋮ or use the buttons to reorder; new groups appear after ordered ones.',
+      'picker.sortCustomHint': 'Changes sync directly with custom group rules.',
+      'picker.sortDone': 'Done',
+      'picker.sortTop': 'Top',
+      'picker.sortUp': 'Move up',
+      'picker.sortDown': 'Move down',
+      'picker.sortDrag': 'Drag to reorder',
+      'picker.sortReset': 'Reset order',
+      'picker.sortConfirmReset': 'Confirm reset?',
+      'picker.sortEmpty': 'No groups to sort in this mode yet.',
       'picker.newGroupName': 'Group name (e.g. Coding)',
       'picker.newGroupRules': 'Auto-match keywords (comma-separated, e.g. claude, deepseek)',
       'picker.addGroup': 'Add group',
@@ -166,6 +192,60 @@ window.__ModuleLoader__.load({
     const EMPTY_CATALOG_SNAPSHOT = Object.freeze({ value: null, status: 'idle', error: null })
     const NOOP_SUBSCRIBE = () => () => {}
     const DEFAULT_MODE = 'source'
+    const GROUP_ORDER_MODES = ['source', 'family', 'provider']
+
+    function sanitizeGroupOrder(raw) {
+      const out = {}
+      if (!raw || typeof raw !== 'object') return out
+      for (const mode of GROUP_ORDER_MODES) {
+        if (!Array.isArray(raw[mode])) continue
+        const seen = new Set()
+        const list = []
+        for (const id of raw[mode]) {
+          if (typeof id === 'string' && id !== '' && id !== '__favorites__' && !seen.has(id)) {
+            seen.add(id)
+            list.push(id)
+          }
+        }
+        if (list.length > 0) out[mode] = list
+      }
+      return out
+    }
+
+    function sortSectionsWithOrder(list, orderIds) {
+      const hasOrder = Array.isArray(orderIds) && orderIds.length > 0
+      const rank = hasOrder ? new Map(orderIds.map((id, idx) => [id, idx])) : null
+      const tailId = hasOrder ? orderIds[orderIds.length - 1] : null
+      const otherAtEnd = tailId === 'source:other' || tailId === 'fam:other'
+      const rankOf = (id) => {
+        if (rank.has(id)) {
+          if (otherAtEnd && id === tailId) return orderIds.length - 0.1
+          return rank.get(id)
+        }
+        return otherAtEnd ? orderIds.length - 0.5 : Number.POSITIVE_INFINITY
+      }
+      return [...list].sort((a, b) => {
+        if (a.id === '__favorites__') return -1
+        if (b.id === '__favorites__') return 1
+        if (rank) {
+          const ra = rankOf(a.id)
+          const rb = rankOf(b.id)
+          if (ra !== rb) return ra - rb
+        }
+        return a.order - b.order || a.title.localeCompare(b.title, 'zh-Hans-CN')
+      })
+    }
+
+    function moveArrayItem(list, fromIndex, toIndex) {
+      if (!Array.isArray(list)) return []
+      if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= list.length || toIndex >= list.length) {
+        return list
+      }
+      const next = [...list]
+      const [moved] = next.splice(fromIndex, 1)
+      next.splice(toIndex, 0, moved)
+      return next
+    }
 
     // ---- Persistence -------------------------------------------------------
     function loadPrefs() {
@@ -175,6 +255,7 @@ window.__ModuleLoader__.load({
         collapsed: {},
         favorites: [],
         customGroups: [], // [{ id, name, rules: string[] }]
+        groupOrder: {}, // { source?: string[], family?: string[], provider?: string[] }
       }
       try {
         const raw = localStorage.getItem(STORAGE_KEY)
@@ -188,6 +269,7 @@ window.__ModuleLoader__.load({
           customGroups: Array.isArray(parsed.customGroups)
             ? parsed.customGroups.filter((g) => g && typeof g.id === 'string' && typeof g.name === 'string' && Array.isArray(g.rules))
             : [],
+          groupOrder: sanitizeGroupOrder(parsed.groupOrder),
         }
       } catch {
         return defaults
@@ -214,9 +296,15 @@ window.__ModuleLoader__.load({
     function splitModelSource(displayName) {
       const match = /^(.+)\s*[·・•∙]\s*([^·・•∙]+)$/.exec(displayName)
       if (match === null) return null
-      const suffix = match[2].trim().replace(/\s+/g, ' ').toLowerCase()
-      const order = MODEL_SOURCES.findIndex((source) => source.suffix.toLowerCase() === suffix)
-      return order === -1 ? null : { source: MODEL_SOURCES[order], order, name: match[1].trim() }
+      const name = match[1].trim()
+      const suffix = match[2].trim().replace(/\s+/g, ' ')
+      if (name === '' || suffix === '') return null
+      const key = suffix.toLowerCase()
+      const order = MODEL_SOURCES.findIndex((source) => source.suffix.toLowerCase() === key)
+      const source = order === -1
+        ? { id: `dynamic:${key}`, suffix, color: '#6B7280' }
+        : MODEL_SOURCES[order]
+      return { source, order: order === -1 ? MODEL_SOURCES.length : order, name }
     }
 
     function stripVendorPath(base) {
@@ -573,16 +661,169 @@ window.__ModuleLoader__.load({
       return Math.max(margin, Math.min(value, size - margin))
     }
 
-    // ---- Styles (official DSH theme tokens only, light/dark safe) ----------
+    // The composer can sit over artwork, so both controls need an opaque
+    // surface. Resolve the current theme colours through the browser, then
+    // check text against that actual surface rather than the image behind it.
+    function compositeColor(foreground, background) {
+      const alpha = foreground[3] / 255
+      return [0, 1, 2].map((i) => Math.round(foreground[i] * alpha + background[i] * (1 - alpha)))
+    }
+
+    function colorLuminance(rgb) {
+      const linear = rgb.map((value) => {
+        const channel = value / 255
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    }
+
+    function contrastRatio(a, b) {
+      const first = colorLuminance(a)
+      const second = colorLuminance(b)
+      return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05)
+    }
+
+    function colorDistance(a, b) {
+      return Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]))
+    }
+
+    function readableColor(candidates, background) {
+      for (const candidate of candidates) {
+        if (!candidate) continue
+        const color = compositeColor(candidate, background)
+        if (contrastRatio(color, background) >= 4.5) return color
+      }
+      return contrastRatio([0, 0, 0], background) >= contrastRatio([255, 255, 255], background)
+        ? [0, 0, 0] : [255, 255, 255]
+    }
+
+    function computeControlPalette({ primary, secondary, base, layer1, layer2, hoverSolid, border, backdropHint }) {
+      const fallbackBackdrop = primary && colorLuminance(primary.slice(0, 3)) > 0.5 ? [20, 25, 35] : [255, 255, 255]
+      const backdrop = backdropHint && backdropHint[3] > 0
+        ? compositeColor(backdropHint, fallbackBackdrop)
+        : fallbackBackdrop
+      const baseSurface = base && base[3] > 0 ? compositeColor(base, backdrop) : backdrop
+      // Prefer layer-2 for a subtly tinted, solid-looking pill surface that still
+      // matches the active theme (e.g. misty blue in Maid Atelier light, deep navy in dark).
+      const background = layer2 && layer2[3] > 0
+        ? compositeColor(layer2, baseSurface)
+        : layer1 && layer1[3] > 0
+          ? compositeColor(layer1, baseSurface)
+          : baseSurface
+      const hoverCandidate = hoverSolid && hoverSolid[3] > 0 ? compositeColor(hoverSolid, baseSurface) : null
+      const hoverTarget = colorLuminance(background) > 0.35 ? [0, 0, 0] : [255, 255, 255]
+      const hover = hoverCandidate && colorDistance(hoverCandidate, background) >= 18
+        ? hoverCandidate
+        : background.map((value, i) => Math.round(value * 0.91 + hoverTarget[i] * 0.09))
+      const borderColor = border && border[3] > 0
+        ? compositeColor(border, background)
+        : background.map((value, i) => Math.round(value * 0.84 + hoverTarget[i] * 0.16))
+      return {
+        bg: background,
+        hoverBg: hover,
+        border: borderColor,
+        primary: readableColor([primary, secondary], background),
+        secondary: readableColor([secondary, primary], background),
+        hoverPrimary: readableColor([primary, secondary], hover),
+        hoverSecondary: readableColor([secondary, primary], hover),
+      }
+    }
+
+    let colorCanvasCtx = null
+    function getColorCanvasContext() {
+      if (colorCanvasCtx) return colorCanvasCtx
+      if (typeof document === 'undefined') return null
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 1
+      colorCanvasCtx = canvas.getContext('2d', { willReadFrequently: true })
+      return colorCanvasCtx
+    }
+
+    function parseCssColor(context, cssColor) {
+      if (!cssColor) return [0, 0, 0, 0]
+      context.clearRect(0, 0, 1, 1)
+      context.fillStyle = 'rgba(0, 0, 0, 0)'
+      context.fillStyle = cssColor
+      context.fillRect(0, 0, 1, 1)
+      return Array.from(context.getImageData(0, 0, 1, 1).data)
+    }
+
+    function resolveAncestorBackdrop(root, context) {
+      const layers = []
+      let node = root.parentElement
+      while (node) {
+        const rgba = parseCssColor(context, getComputedStyle(node).backgroundColor)
+        if (rgba[3] > 0) {
+          layers.push(rgba)
+          if (rgba[3] >= 255) break
+        }
+        node = node.parentElement
+      }
+      if (layers.length === 0) return null
+      let acc = null
+      for (let i = layers.length - 1; i >= 0; i -= 1) {
+        const layer = layers[i]
+        if (!acc) {
+          acc = layer.slice()
+        } else {
+          const rgb = compositeColor(layer, acc.slice(0, 3))
+          const alpha = Math.min(255, Math.round(layer[3] + acc[3] * (1 - layer[3] / 255)))
+          acc = [rgb[0], rgb[1], rgb[2], alpha]
+        }
+      }
+      return acc
+    }
+
+    function updateControlColors(root) {
+      if (!root) return
+      const context = getColorCanvasContext()
+      if (!context) return
+      const probe = document.createElement('span')
+      probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;color:transparent'
+      root.appendChild(probe)
+      const resolve = (token) => {
+        probe.style.color = `var(${token}, transparent)`
+        return parseCssColor(context, getComputedStyle(probe).color)
+      }
+      try {
+        const borderL2 = resolve('--dsw-alias-border-l2')
+        const border = borderL2[3] > 0 ? borderL2 : resolve('--dsw-alias-border-l1')
+        const palette = computeControlPalette({
+          primary: resolve('--dsw-alias-label-primary'),
+          secondary: resolve('--dsw-alias-label-secondary'),
+          base: resolve('--dsw-alias-bg-base'),
+          layer1: resolve('--dsw-alias-bg-layer-1'),
+          layer2: resolve('--dsw-alias-bg-layer-2'),
+          hoverSolid: resolve('--dsw-alias-interactive-bg-hover-solid'),
+          border,
+          backdropHint: resolveAncestorBackdrop(root, context),
+        })
+        const css = (rgb) => `rgb(${rgb.join(' ')})`
+        root.style.setProperty('--cmp-control-bg', css(palette.bg))
+        root.style.setProperty('--cmp-control-hover-bg', css(palette.hoverBg))
+        root.style.setProperty('--cmp-control-border', css(palette.border))
+        root.style.setProperty('--cmp-control-primary', css(palette.primary))
+        root.style.setProperty('--cmp-control-secondary', css(palette.secondary))
+        root.style.setProperty('--cmp-control-hover-primary', css(palette.hoverPrimary))
+        root.style.setProperty('--cmp-control-hover-secondary', css(palette.hoverSecondary))
+      } finally {
+        probe.remove()
+      }
+    }
+
+    const NOOP_THEME_HOOK = () => 0
+
+    // ---- Styles ------------------------------------------------------------
     const CSS = `
 .cmp_root{min-width:0;max-width:100%;position:relative;display:inline-flex;align-items:center;gap:4px}
 .cmp_controls{min-width:0;max-width:100%;display:inline-flex;align-items:center;gap:4px}
-.cmp_trigger{border-radius:var(--dsw-radius-sm,6px);min-width:0;max-width:min(360px,45cqw);height:28px;color:var(--dsw-alias-label-secondary);cursor:pointer;background:transparent;border:none;outline:none;align-items:center;gap:5px;padding:0 6px 0 8px;font-size:13px;font-weight:400;line-height:20px;display:inline-flex;font-family:inherit}
-.cmp_trigger:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-label-primary) 8%,transparent);color:var(--dsw-alias-label-primary)}
-.cmp_trigger:disabled{color:var(--dsw-alias-state-idle-primary);cursor:default}
+.cmp_modelBtn{box-sizing:border-box;border-radius:8px;min-width:0;max-width:min(360px,45cqw);height:28px;color:var(--cmp-control-primary,#203657);cursor:pointer;background:var(--cmp-control-bg,#e8edf6);border:1px solid var(--cmp-control-border,rgba(32,54,87,.16));align-items:center;gap:5px;padding:0 6px 0 8px;font-size:13px;font-weight:500;line-height:20px;display:inline-flex;font-family:inherit;transition:background-color .14s,color .14s,border-color .14s}
+.cmp_modelBtn:hover:not(:disabled),.cmp_modelBtn[aria-expanded="true"]{background:var(--cmp-control-hover-bg,#d9e3f2);color:var(--cmp-control-hover-primary,#203657)}
+.cmp_modelBtn:disabled{cursor:default;border-style:dashed}
+.cmp_modelBtn:focus-visible,.cmp_effortBtn:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .cmp_triggerDot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:none}
 .cmp_triggerLabel{display:inline;text-overflow:ellipsis;white-space:nowrap;min-width:0;overflow:hidden}
-.cmp_chevron{color:var(--dsw-alias-label-secondary);flex:none;transition:transform .14s}
+.cmp_chevron{color:inherit;flex:none;transition:transform .14s}
 .cmp_chevron[data-open="true"]{transform:rotate(180deg)}
 .cmp_menu{z-index:1100;width:392px;max-width:calc(100vw - 24px);max-height:min(540px,100vh - 88px);background-color:var(--dsw-alias-bg-base);background-image:linear-gradient(var(--dsw-alias-bg-overlay),var(--dsw-alias-bg-overlay));-webkit-backdrop-filter:blur(22px) saturate(125%);backdrop-filter:blur(22px) saturate(125%);border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,12px);box-shadow:var(--dsw-elevation-prominent,0 12px 32px rgba(0,0,0,.22));color:var(--dsw-alias-label-primary);flex-direction:column;display:flex;position:fixed;overflow:hidden;font-size:13px;transition:width .16s ease}
 .cmp_menu[data-wide="true"]{width:540px}
@@ -604,6 +845,10 @@ window.__ModuleLoader__.load({
 .cmp_favToggle{border:none;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11.5px;padding:3px 7px;border-radius:6px;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
 .cmp_favToggle:hover{background:color-mix(in srgb,var(--dsw-alias-label-primary) 8%,transparent)}
 .cmp_favToggle[data-active="true"]{color:var(--dsw-alias-state-warn-primary);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 15%,transparent);font-weight:600}
+.cmp_modeActions{display:inline-flex;align-items:center;gap:2px;flex:none;margin-left:auto}
+.cmp_sortToggle{border:none;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11.5px;padding:3px 7px;border-radius:6px;cursor:pointer;display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
+.cmp_sortToggle:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-label-primary) 8%,transparent);color:var(--dsw-alias-label-primary)}
+.cmp_sortToggle:disabled{opacity:.42;cursor:default}
 .cmp_list{flex:1;min-height:120px;overflow-y:auto;padding:4px 6px;scrollbar-width:thin}
 .cmp_group{margin-bottom:4px}
 .cmp_groupHead{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:6px;width:100%;box-sizing:border-box;border:none;background-color:var(--dsw-alias-bg-base);background-image:linear-gradient(var(--dsw-alias-bg-overlay),var(--dsw-alias-bg-overlay));padding:6px 8px 5px;cursor:pointer;text-align:left;font-family:inherit;color:var(--dsw-alias-label-secondary);font-size:11.5px;font-weight:650;border-radius:6px}
@@ -635,13 +880,15 @@ window.__ModuleLoader__.load({
 .cmp_manager{flex:1;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:10px}
 .cmp_form{display:flex;flex-direction:column;gap:6px;padding:8px;border-radius:8px;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1)}
 .cmp_formActions{display:flex;align-items:center;gap:6px}
-.cmp_input{width:100%;box-sizing:border-box;height:28px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;padding:0 8px;outline:none}
+.cmp_input{width:100%;box-sizing:border-box;height:28px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;padding:0 8px;outline:none}
 .cmp_input:focus{border-color:var(--dsw-alias-brand-primary)}
 .cmp_primaryBtn{height:26px;padding:0 12px;border-radius:6px;border:1px solid var(--dsw-alias-brand-primary);background:color-mix(in srgb,var(--dsw-alias-brand-primary) 18%,var(--dsw-alias-bg-layer-2));color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;font-weight:600;cursor:pointer}
 .cmp_primaryBtn:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-brand-primary) 28%,var(--dsw-alias-bg-layer-2))}
 .cmp_primaryBtn:disabled{opacity:.45;cursor:default}
-.cmp_secondaryBtn{height:26px;padding:0 10px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer}
-.cmp_secondaryBtn:hover{background:color-mix(in srgb,var(--dsw-alias-label-primary) 8%,transparent);color:var(--dsw-alias-label-primary)}
+.cmp_secondaryBtn{height:26px;padding:0 10px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
+.cmp_secondaryBtn:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-label-primary) 8%,transparent);color:var(--dsw-alias-label-primary)}
+.cmp_secondaryBtn:disabled{opacity:.42;cursor:default}
+.cmp_secondaryBtn[data-danger="true"]{color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary);font-weight:600}
 .cmp_cgCard{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
 .cmp_cgInfo{min-width:0;flex:1}
 .cmp_cgName{font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-primary)}
@@ -651,6 +898,23 @@ window.__ModuleLoader__.load({
 .cmp_editBtn:hover{background:color-mix(in srgb,var(--dsw-alias-brand-primary) 12%,transparent)}
 .cmp_delBtn{border:none;background:transparent;color:var(--dsw-alias-state-error-primary);cursor:pointer;font:inherit;font-size:11.5px;padding:3px 6px;border-radius:4px}
 .cmp_delBtn:hover{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 12%,transparent)}
+.cmp_sortHead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.cmp_sortHeadTitle{font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-primary);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmp_sortHint{margin:0;font-size:11.5px;line-height:1.45;color:var(--dsw-alias-label-secondary)}
+.cmp_sortList{display:flex;flex-direction:column;gap:4px;user-select:none}
+.cmp_sortItem{position:relative;display:flex;align-items:center;gap:7px;padding:6px 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);min-width:0}
+.cmp_sortItem[data-dragging="true"]{opacity:.55;border-color:var(--dsw-alias-brand-primary);background:color-mix(in srgb,var(--dsw-alias-brand-primary) 10%,var(--dsw-alias-bg-layer-1))}
+.cmp_sortItem[data-drop="before"]::before,.cmp_sortItem[data-drop="after"]::after{content:"";position:absolute;left:6px;right:6px;height:2px;border-radius:2px;background:var(--dsw-alias-brand-primary);pointer-events:none}
+.cmp_sortItem[data-drop="before"]::before{top:-4px}
+.cmp_sortItem[data-drop="after"]::after{bottom:-4px}
+.cmp_dragHandle{border:none;background:transparent;color:var(--dsw-alias-label-secondary);cursor:grab;padding:2px 3px;font-size:13px;line-height:1;letter-spacing:-1px;flex:none;touch-action:none;border-radius:4px}
+.cmp_dragHandle:hover{color:var(--dsw-alias-label-primary);background:color-mix(in srgb,var(--dsw-alias-label-primary) 8%,transparent)}
+.cmp_dragHandle:active{cursor:grabbing}
+.cmp_sortTitle{flex:1;min-width:0;font-size:12.5px;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmp_sortBtns{display:inline-flex;align-items:center;gap:2px;flex:none}
+.cmp_sortBtn{border:1px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;font:inherit;font-size:11.5px;line-height:1;min-width:22px;height:22px;padding:0 5px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center}
+.cmp_sortBtn:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-label-primary) 9%,transparent);color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l1)}
+.cmp_sortBtn:disabled{opacity:.3;cursor:default}
 .cmp_strip{color:var(--dsw-alias-label-secondary);padding:14px 10px;font-size:12px;line-height:18px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:8px}
 .cmp_guideCard{margin:8px 4px;padding:14px 12px;border-radius:10px;border:1px dashed var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center}
 .cmp_guideTitle{font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-primary)}
@@ -665,14 +929,14 @@ window.__ModuleLoader__.load({
 .cmp_spinner{width:10px;height:10px;border-radius:50%;border:1.5px solid currentColor;border-top-color:transparent;display:inline-block;animation:cmp_spin .7s linear infinite;flex:none}
 @keyframes cmp_spin{to{transform:rotate(360deg)}}
 .cmp_effort{position:relative;display:inline-flex;align-items:center;min-width:0;flex:none}
-.cmp_effortBtn{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 7px;border-radius:6px;border:none;background:transparent;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;cursor:pointer;font-family:inherit;white-space:nowrap}
-.cmp_effortBtn:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-label-primary) 8%,transparent);color:var(--dsw-alias-label-primary)}
-.cmp_effortBtn:disabled{opacity:.55;cursor:default}
+.cmp_effortBtn{box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 7px;border-radius:8px;border:1px solid var(--cmp-control-border,rgba(32,54,87,.16));background:var(--cmp-control-bg,#e8edf6);color:var(--cmp-control-secondary,#465a78);font-size:13px;line-height:20px;cursor:pointer;font-family:inherit;white-space:nowrap;transition:background-color .14s,color .14s,border-color .14s}
+.cmp_effortBtn:hover:not(:disabled),.cmp_effortBtn[aria-expanded="true"]{background:var(--cmp-control-hover-bg,#d9e3f2);color:var(--cmp-control-hover-secondary,#465a78)}
+.cmp_effortBtn:disabled{cursor:default;border-style:dashed}
 .cmp_effortMenu{position:fixed;min-width:120px;max-width:calc(100vw - 24px);background-color:var(--dsw-alias-bg-base);background-image:linear-gradient(var(--dsw-alias-bg-overlay),var(--dsw-alias-bg-overlay));-webkit-backdrop-filter:blur(20px) saturate(120%);backdrop-filter:blur(20px) saturate(120%);border:1px solid var(--dsw-alias-border-l1);border-radius:8px;box-shadow:var(--dsw-elevation-prominent,0 8px 24px rgba(0,0,0,.22));padding:4px;z-index:1200;display:flex;flex-direction:column;gap:1px}
 .cmp_effortItem{border:none;background:transparent;color:var(--dsw-alias-label-primary);text-align:left;padding:5px 8px;border-radius:5px;cursor:pointer;font-size:12px;line-height:16px;font-family:inherit;white-space:nowrap;display:flex;align-items:center;justify-content:space-between;gap:8px}
 .cmp_effortItem:hover,.cmp_effortItem[data-highlight="true"]{background:color-mix(in srgb,var(--dsw-alias-label-primary) 9%,transparent)}
 .cmp_effortCheck{color:var(--dsw-alias-brand-primary);font-size:11px}
-.cmp_toast{position:fixed;z-index:1250;max-width:min(360px,calc(100vw - 24px));padding:7px 10px;border-radius:8px;border:1px solid var(--dsw-alias-state-error-primary);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-state-error-primary);box-shadow:var(--dsw-elevation-prominent,0 8px 24px rgba(0,0,0,.22));font-size:12px;display:flex;align-items:center;gap:8px}
+.cmp_toast{position:fixed;z-index:1250;max-width:min(360px,calc(100vw - 24px));padding:7px 10px;border-radius:8px;border:1px solid var(--dsw-alias-state-error-primary);background-color:var(--dsw-alias-bg-overlay,var(--dsw-alias-bg-base));background-image:linear-gradient(var(--dsw-alias-bg-overlay),var(--dsw-alias-bg-overlay));-webkit-backdrop-filter:blur(18px) saturate(120%);backdrop-filter:blur(18px) saturate(120%);color:var(--dsw-alias-state-error-primary);box-shadow:var(--dsw-elevation-prominent,0 8px 24px rgba(0,0,0,.22));font-size:12px;display:flex;align-items:center;gap:8px}
 .cmp_teamRow{display:flex;align-items:center;gap:6px;width:100%;box-sizing:border-box;border:none;border-top:1px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-primary);padding:8px 12px;font-size:12.5px;line-height:18px;cursor:pointer;font-family:inherit;text-align:left;flex:none}
 .cmp_teamRow:hover{background:color-mix(in srgb,var(--dsw-alias-label-primary) 7%,transparent)}
 .cmp_teamRowLabel{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -686,7 +950,7 @@ window.__ModuleLoader__.load({
 .cmp_switch{position:relative;width:36px;height:20px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);cursor:pointer;padding:0;flex:none;transition:background .14s,border-color .14s}
 .cmp_switch[aria-checked="true"]{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}
 .cmp_switch:disabled{opacity:.55;cursor:default}
-.cmp_switchKnob{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--dsw-alias-bg-base);display:block;transition:transform .14s}
+.cmp_switchKnob{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.22);display:block;transition:transform .14s}
 .cmp_switch[aria-checked="true"] .cmp_switchKnob{transform:translateX(16px)}
 .cmp_teamConfirm{border:1px solid var(--dsw-alias-state-warn-primary);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:6px;background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 8%,transparent)}
 .cmp_teamConfirmTitle{font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-primary)}
@@ -829,7 +1093,9 @@ window.__ModuleLoader__.load({
     }
 
     // ---- Main Picker Component ---------------------------------------------
-    function CherryModelSelect({ locked, available, directory, catalog, load, select, setTeamEnabled, t, useProjection, useSession, useSessions, sessionId }) {
+    function CherryModelSelect({ locked, available, directory, catalog, load, select, setTeamEnabled, t, useProjection, useSession, useSessions, useTheme, sessionId }) {
+      const themeHook = typeof useTheme === 'function' ? useTheme : NOOP_THEME_HOOK
+      const themeRevision = themeHook((snapshot) => snapshot?.revision ?? 0)
       const dirState = useSyncExternalStore(
         (fn) => (directory ? directory.subscribe(fn) : NOOP_SUBSCRIBE()),
         () => (directory ? directory.getSnapshot() : EMPTY_DIRECTORY_SNAPSHOT),
@@ -871,6 +1137,9 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = useState(false)
       const [effortOpen, setEffortOpen] = useState(false)
       const [managing, setManaging] = useState(false)
+      const [sorting, setSorting] = useState(false)
+      const [sortDrag, setSortDrag] = useState(null) // { fromIndex, overIndex, pointerId }
+      const [confirmResetSort, setConfirmResetSort] = useState(false)
       const [editingGroupId, setEditingGroupId] = useState(null)
       const [confirmReset, setConfirmReset] = useState(false)
       const [failuresExpanded, setFailuresExpanded] = useState(false)
@@ -893,6 +1162,33 @@ window.__ModuleLoader__.load({
       const menuRef = useRef(null)
       const searchRef = useRef(null)
       const listRef = useRef(null)
+      const sortPaneRef = useRef(null)
+      const sortListRef = useRef(null)
+      const sortDragRef = useRef(null)
+
+      useLayoutEffect(() => {
+        const root = rootRef.current
+        updateControlColors(root)
+        // Theme styles may be applied by a sibling effect after this commit.
+        let frame = requestAnimationFrame(() => { frame = 0; updateControlColors(root) })
+        const schedule = () => {
+          if (frame) return
+          frame = requestAnimationFrame(() => { frame = 0; updateControlColors(root) })
+        }
+        // Skin plugins may swap themes via root/body attributes or injected styles
+        // without emitting theme/change.
+        let observer = null
+        if (typeof MutationObserver !== 'undefined') {
+          observer = new MutationObserver(schedule)
+          if (document.documentElement) observer.observe(document.documentElement, { attributes: true })
+          if (document.body) observer.observe(document.body, { attributes: true })
+          if (document.head) observer.observe(document.head, { childList: true })
+        }
+        return () => {
+          if (frame) cancelAnimationFrame(frame)
+          observer?.disconnect()
+        }
+      }, [themeRevision, available])
 
       const updatePrefs = useCallback((updater) => {
         setPrefs((prev) => {
@@ -923,7 +1219,7 @@ window.__ModuleLoader__.load({
           for (const model of group.models ?? []) {
             const rawName = model.name ?? model.id
             const { name: cleanName, decoration } = splitDecoration(stripVendorPath(rawName))
-            const nameSource = model.name == null ? null : splitModelSource(cleanName)
+            const nameSource = model.name == null ? null : splitModelSource(stripVendorPath(rawName))
             const family = detectFamily(model.id, rawName)
             const brand = detectModelBrand(model.id, nameSource?.name ?? cleanName)
             const caps = detectCapabilities(group.id, model)
@@ -1001,7 +1297,7 @@ window.__ModuleLoader__.load({
 
       const isCustomEmpty = prefs.mode === 'custom' && prefs.customGroups.length === 0
 
-      const sections = useMemo(() => {
+      const buildSectionsFrom = useCallback((items, includeFavorites) => {
         if (isCustomEmpty) return []
         const map = new Map()
         const addTo = (id, title, color, order, item) => {
@@ -1013,8 +1309,8 @@ window.__ModuleLoader__.load({
           sec.items.push(item)
         }
 
-        if (!favOnly && query.trim() === '' && activeCaps.size === 0 && prefs.favorites.length > 0) {
-          for (const item of filteredItems) {
+        if (includeFavorites && !favOnly && query.trim() === '' && activeCaps.size === 0 && prefs.favorites.length > 0) {
+          for (const item of items) {
             if (favSet.has(item.key)) {
               addTo('__favorites__', translate('picker.favoritesGroup'), '#f59e0b', -100, item)
             }
@@ -1022,23 +1318,23 @@ window.__ModuleLoader__.load({
         }
 
         if (prefs.mode === 'source') {
-          for (const item of filteredItems) {
+          for (const item of items) {
             const match = item.nameSource
             if (match) {
               const { source, order } = match
               addTo(`source:${source.id}`, source.suffix, source.color, order, item)
             } else {
-              addTo('source:other', translate('picker.sourceOther'), '#6B7280', MODEL_SOURCES.length, item)
+              addTo('source:other', translate('picker.sourceOther'), '#6B7280', MODEL_SOURCES.length + 1, item)
             }
           }
         } else if (prefs.mode === 'provider') {
           const providerIndex = new Map(providerGroups.map((g, idx) => [g.id, idx]))
-          for (const item of filteredItems) {
+          for (const item of items) {
             const pId = `prov:${item.group.id}`
             addTo(pId, item.group.provider.name, '#4F6BF6', providerIndex.get(item.group.id) ?? 999, item)
           }
         } else if (prefs.mode === 'custom') {
-          for (const item of filteredItems) {
+          for (const item of items) {
             const hay = `${item.cleanName} ${item.rawName} ${item.model.id} ${item.group.provider.name} ${item.family.label}`.toLowerCase()
             let matched = false
             prefs.customGroups.forEach((cg, idx) => {
@@ -1056,18 +1352,45 @@ window.__ModuleLoader__.load({
             }
           }
         } else {
-          for (const item of filteredItems) {
+          for (const item of items) {
             const ord = FAMILY_ORDER.has(item.family.id) ? FAMILY_ORDER.get(item.family.id) : (item.family.id === 'other' ? 999 : 500)
             addTo(`fam:${item.family.id}`, item.family.label, item.family.color, ord, item)
           }
         }
 
-        const result = [...map.values()].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title, 'zh-Hans-CN'))
+        const orderIds = prefs.mode === 'custom' ? null : prefs.groupOrder?.[prefs.mode]
+        return sortSectionsWithOrder([...map.values()], orderIds)
+      }, [isCustomEmpty, prefs.mode, prefs.customGroups, prefs.favorites.length, prefs.groupOrder, favOnly, favSet, query, activeCaps.size, providerGroups, translate])
+
+      const sections = useMemo(() => {
+        const result = buildSectionsFrom(filteredItems, true)
         for (const sec of result) {
           sec.items.sort(compareModelsDescending)
         }
         return result
-      }, [isCustomEmpty, filteredItems, prefs.mode, prefs.customGroups, prefs.favorites.length, favOnly, favSet, query, activeCaps.size, providerGroups, translate])
+      }, [buildSectionsFrom, filteredItems])
+
+      // Full unfiltered group list for the sort panel (ignores search/cap/fav filters)
+      const sortableSections = useMemo(() => {
+        const allSecs = buildSectionsFrom(allItems, false)
+        if (prefs.mode === 'custom') {
+          const counts = new Map(allSecs.map((sec) => [sec.id, sec.items.length]))
+          return prefs.customGroups.map((cg) => ({
+            id: `custom:${cg.id}`,
+            title: cg.name,
+            color: '#6366f1',
+            count: counts.get(`custom:${cg.id}`) ?? 0,
+          }))
+        }
+        return allSecs.map((sec) => ({
+          id: sec.id,
+          title: sec.title,
+          color: sec.color,
+          count: sec.items.length,
+        }))
+      }, [buildSectionsFrom, allItems, prefs.mode, prefs.customGroups])
+
+      const hasCustomOrder = prefs.mode !== 'custom' && Array.isArray(prefs.groupOrder?.[prefs.mode]) && prefs.groupOrder[prefs.mode].length > 0
 
       const forceExpand = query.trim() !== '' || activeCaps.size > 0 || favOnly
 
@@ -1106,22 +1429,22 @@ window.__ModuleLoader__.load({
           }
         }
         setActiveIndex(0)
-      }, [query, activeCaps, favOnly, prefs.mode, managing, open])
+      }, [query, activeCaps, favOnly, prefs.mode, managing, sorting, open])
 
       useEffect(() => {
-        if (!open || managing || visibleItems.length === 0) return
+        if (!open || managing || sorting || visibleItems.length === 0) return
         const host = listRef.current
         if (!host) return
         const el = host.querySelector('[data-highlight="true"]')
         if (el && typeof el.scrollIntoView === 'function') {
           el.scrollIntoView({ block: 'nearest' })
         }
-      }, [activeIndex, open, managing, visibleItems.length])
+      }, [activeIndex, open, managing, sorting, visibleItems.length])
 
       // When the menu opens, center the currently selected model in the list
       // so models above and below stay visible and easy to pick.
       useLayoutEffect(() => {
-        if (!open || managing || teamView) return undefined
+        if (!open || managing || sorting || teamView) return undefined
         const host = listRef.current
         if (!host) return undefined
         const target = host.querySelector('[data-current="true"]') ?? host.querySelector('[data-highlight="true"]')
@@ -1217,6 +1540,10 @@ window.__ModuleLoader__.load({
       const closeMenu = useCallback((refocus) => {
         setOpen(false)
         setManaging(false)
+        setSorting(false)
+        setConfirmResetSort(false)
+        sortDragRef.current = null
+        setSortDrag(null)
         setEditingGroupId(null)
         setConfirmReset(false)
         setTeamView(false)
@@ -1233,6 +1560,10 @@ window.__ModuleLoader__.load({
         if (nextOpen) {
           setOpen(false)
           setManaging(false)
+          setSorting(false)
+          setConfirmResetSort(false)
+          sortDragRef.current = null
+          setSortDrag(null)
           setConfirmReset(false)
         }
         setEffortOpen(nextOpen)
@@ -1286,12 +1617,17 @@ window.__ModuleLoader__.load({
               setManaging(false)
               setEditingGroupId(null)
               setConfirmReset(false)
+            } else if (sorting) {
+              setSorting(false)
+              setConfirmResetSort(false)
+              sortDragRef.current = null
+              setSortDrag(null)
             } else {
               closeMenu(true)
             }
             return
           }
-          if (managing || teamView || visibleItems.length === 0) return
+          if (managing || sorting || teamView || visibleItems.length === 0) return
           if (event.key === 'ArrowDown') {
             event.preventDefault()
             setActiveIndex((i) => Math.min(i + 1, visibleItems.length - 1))
@@ -1320,13 +1656,17 @@ window.__ModuleLoader__.load({
           document.removeEventListener('mousedown', onDown)
           document.removeEventListener('keydown', onKey, true)
         }
-      }, [open, managing, teamView, closeMenu, visibleItems, activeIndex, commit])
+      }, [open, managing, sorting, teamView, closeMenu, visibleItems, activeIndex, commit])
 
       useEffect(() => {
         if (!open || managing || teamView) return undefined
+        if (sorting) {
+          const timer = setTimeout(() => { try { sortPaneRef.current?.focus({ preventScroll: true }) } catch {} }, 0)
+          return () => clearTimeout(timer)
+        }
         const timer = setTimeout(() => { try { searchRef.current?.focus() } catch {} }, 0)
         return () => clearTimeout(timer)
-      }, [open, managing, teamView])
+      }, [open, managing, sorting, teamView])
 
       useLayoutEffect(() => {
         if (!open) { setMenuPos(null); return undefined }
@@ -1376,6 +1716,131 @@ window.__ModuleLoader__.load({
           collapsed: { ...prev.collapsed, [groupId]: !prev.collapsed[groupId] },
         }))
       }, [updatePrefs])
+
+      const moveSortGroup = useCallback((fromIndex, toIndex) => {
+        if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0) return
+        if (prefs.mode === 'custom') {
+          updatePrefs((prev) => {
+            if (toIndex >= prev.customGroups.length || fromIndex >= prev.customGroups.length) return prev
+            return { ...prev, customGroups: moveArrayItem(prev.customGroups, fromIndex, toIndex) }
+          })
+          return
+        }
+        const snapshotIds = sortableSections.map((sec) => sec.id)
+        if (fromIndex >= snapshotIds.length || toIndex >= snapshotIds.length) return
+        const reordered = moveArrayItem(snapshotIds, fromIndex, toIndex)
+        const mode = prefs.mode
+        updatePrefs((prev) => {
+          const existing = Array.isArray(prev.groupOrder?.[mode]) ? prev.groupOrder[mode] : []
+          const seen = new Set(reordered)
+          const merged = [...reordered, ...existing.filter((id) => !seen.has(id))]
+          return {
+            ...prev,
+            groupOrder: { ...(prev.groupOrder ?? {}), [mode]: merged },
+          }
+        })
+      }, [prefs.mode, sortableSections, updatePrefs])
+
+      const handleResetSortOrder = useCallback(() => {
+        if (prefs.mode === 'custom') return
+        if (!confirmResetSort) {
+          setConfirmResetSort(true)
+          return
+        }
+        const mode = prefs.mode
+        updatePrefs((prev) => {
+          const nextOrder = { ...(prev.groupOrder ?? {}) }
+          delete nextOrder[mode]
+          return { ...prev, groupOrder: nextOrder }
+        })
+        setConfirmResetSort(false)
+      }, [prefs.mode, confirmResetSort, updatePrefs])
+
+      const handleSortPointerDown = useCallback((event, fromIndex) => {
+        if (event.button !== 0 && event.pointerType === 'mouse') return
+        if (sortableSections.length < 2) return
+        event.preventDefault()
+        event.stopPropagation()
+        const handle = event.currentTarget
+        try { handle.setPointerCapture?.(event.pointerId) } catch {}
+        const dragState = { fromIndex, overIndex: fromIndex, pointerId: event.pointerId, handle }
+        sortDragRef.current = dragState
+        setSortDrag(dragState)
+      }, [sortableSections.length])
+
+      const cancelSortDrag = useCallback((event) => {
+        const current = sortDragRef.current
+        if (!current) return
+        if (event && event.pointerId !== undefined && event.pointerId !== current.pointerId) return
+        try { current.handle?.releasePointerCapture?.(current.pointerId) } catch {}
+        sortDragRef.current = null
+        setSortDrag(null)
+      }, [])
+
+      useEffect(() => {
+        if (!sorting || !sortDrag) return undefined
+        const computeOverIndex = (clientY, fallback) => {
+          const host = sortListRef.current
+          if (!host) return fallback
+          const rows = [...host.querySelectorAll('[data-sort-idx]')]
+          if (rows.length === 0) return fallback
+          for (let i = 0; i < rows.length; i += 1) {
+            const rect = rows[i].getBoundingClientRect()
+            if (clientY < rect.top + rect.height / 2) return i
+          }
+          return rows.length - 1
+        }
+        const onMove = (event) => {
+          const current = sortDragRef.current
+          if (!current || event.pointerId !== current.pointerId) return
+          const scroller = sortPaneRef.current
+          if (scroller && scroller.scrollHeight > scroller.clientHeight) {
+            const box = scroller.getBoundingClientRect()
+            const edge = 32
+            if (event.clientY < box.top + edge) {
+              scroller.scrollTop -= Math.max(4, Math.round((box.top + edge - event.clientY) / 3))
+            } else if (event.clientY > box.bottom - edge) {
+              scroller.scrollTop += Math.max(4, Math.round((event.clientY - (box.bottom - edge)) / 3))
+            }
+          }
+          const overIndex = computeOverIndex(event.clientY, current.overIndex)
+          if (overIndex !== current.overIndex) {
+            const next = { ...current, overIndex }
+            sortDragRef.current = next
+            setSortDrag(next)
+          }
+        }
+        const finish = (event, commitDrop) => {
+          const current = sortDragRef.current
+          if (!current || (event && event.pointerId !== current.pointerId)) return
+          try { current.handle?.releasePointerCapture?.(current.pointerId) } catch {}
+          sortDragRef.current = null
+          setSortDrag(null)
+          if (commitDrop && current.fromIndex !== current.overIndex) {
+            moveSortGroup(current.fromIndex, current.overIndex)
+          }
+        }
+        const onUp = (event) => finish(event, true)
+        const onCancel = (event) => finish(event, false)
+        const onBlur = () => {
+          const current = sortDragRef.current
+          if (current) {
+            try { current.handle?.releasePointerCapture?.(current.pointerId) } catch {}
+          }
+          sortDragRef.current = null
+          setSortDrag(null)
+        }
+        window.addEventListener('pointermove', onMove)
+        window.addEventListener('pointerup', onUp)
+        window.addEventListener('pointercancel', onCancel)
+        window.addEventListener('blur', onBlur)
+        return () => {
+          window.removeEventListener('pointermove', onMove)
+          window.removeEventListener('pointerup', onUp)
+          window.removeEventListener('pointercancel', onCancel)
+          window.removeEventListener('blur', onBlur)
+        }
+      }, [sorting, sortDrag !== null, moveSortGroup])
 
       const toggleFavorite = useCallback((event, itemKey) => {
         event.stopPropagation()
@@ -1435,7 +1900,7 @@ window.__ModuleLoader__.load({
           setConfirmReset(true)
           return
         }
-        updatePrefs({ mode: DEFAULT_MODE, wide: false, collapsed: {}, favorites: [], customGroups: [] })
+        updatePrefs({ mode: DEFAULT_MODE, wide: false, collapsed: {}, favorites: [], customGroups: [], groupOrder: {} })
         setEditingGroupId(null)
         setNewGroupName('')
         setNewGroupRules('')
@@ -1444,7 +1909,7 @@ window.__ModuleLoader__.load({
 
       if (!available) {
         return h('div', { className: 'cmp_root', ref: rootRef },
-          h('button', { type: 'button', className: 'cmp_trigger', disabled: true, title: translate('picker.unavailable') },
+          h('button', { type: 'button', className: 'cmp_modelBtn', disabled: true, title: translate('picker.unavailable') },
             h('span', { className: 'cmp_triggerLabel' }, translate('picker.placeholder')),
           ),
         )
@@ -1466,7 +1931,86 @@ window.__ModuleLoader__.load({
 
       const failures = Array.isArray(state.failures) ? state.failures : []
       const isRefreshing = state.status === 'loading'
-      const showChrome = !managing && !teamView
+      const showChrome = !managing && !sorting && !teamView
+      const modeLabels = {
+        source: translate('picker.modeSource'),
+        family: translate('picker.modeFamily'),
+        provider: translate('picker.modeProvider'),
+        custom: translate('picker.modeCustom'),
+      }
+
+      const sortPaneTitle = translate('picker.sortTitle', { mode: modeLabels[prefs.mode] ?? prefs.mode })
+      const sortPane = h('div', { className: 'cmp_manager', ref: sortPaneRef, tabIndex: -1, style: { outline: 'none' } },
+        h('div', { className: 'cmp_sortHead' },
+          h('div', { className: 'cmp_sortHeadTitle' }, sortPaneTitle),
+          prefs.mode !== 'custom' ? h('button', {
+            type: 'button',
+            className: 'cmp_secondaryBtn',
+            'data-danger': confirmResetSort ? 'true' : undefined,
+            disabled: !hasCustomOrder,
+            onClick: handleResetSortOrder,
+          }, confirmResetSort ? translate('picker.sortConfirmReset') : translate('picker.sortReset')) : null,
+        ),
+        h('p', { className: 'cmp_sortHint' },
+          prefs.mode === 'custom' ? translate('picker.sortCustomHint') : translate('picker.sortHint'),
+        ),
+        sortableSections.length === 0
+          ? h('div', { className: 'cmp_strip' }, translate('picker.sortEmpty'))
+          : h('div', { className: 'cmp_sortList', ref: sortListRef, role: 'list', 'aria-label': sortPaneTitle },
+              sortableSections.map((sec, idx) => {
+                const isDragging = sortDrag !== null && sortDrag.fromIndex === idx
+                const dropPos = sortDrag !== null && sortDrag.fromIndex !== sortDrag.overIndex && sortDrag.overIndex === idx
+                  ? (sortDrag.overIndex < sortDrag.fromIndex ? 'before' : 'after')
+                  : undefined
+                return h('div', {
+                  key: sec.id,
+                  className: 'cmp_sortItem',
+                  role: 'listitem',
+                  'data-sort-idx': idx,
+                  'data-dragging': isDragging ? 'true' : undefined,
+                  'data-drop': dropPos,
+                },
+                  h('button', {
+                    type: 'button',
+                    className: 'cmp_dragHandle',
+                    title: translate('picker.sortDrag'),
+                    'aria-label': translate('picker.sortDrag'),
+                    onPointerDown: (e) => handleSortPointerDown(e, idx),
+                    onLostPointerCapture: cancelSortDrag,
+                  }, '⋮⋮'),
+                  h('span', { className: 'cmp_groupDot', style: { background: sec.color } }),
+                  h('span', { className: 'cmp_sortTitle', title: sec.title }, sec.title),
+                  h('span', { className: 'cmp_groupCount' }, String(sec.count)),
+                  h('div', { className: 'cmp_sortBtns' },
+                    h('button', {
+                      type: 'button',
+                      className: 'cmp_sortBtn',
+                      title: translate('picker.sortTop'),
+                      'aria-label': `${translate('picker.sortTop')} ${sec.title}`,
+                      disabled: idx === 0,
+                      onClick: () => moveSortGroup(idx, 0),
+                    }, '⤒'),
+                    h('button', {
+                      type: 'button',
+                      className: 'cmp_sortBtn',
+                      title: translate('picker.sortUp'),
+                      'aria-label': `${translate('picker.sortUp')} ${sec.title}`,
+                      disabled: idx === 0,
+                      onClick: () => moveSortGroup(idx, idx - 1),
+                    }, '↑'),
+                    h('button', {
+                      type: 'button',
+                      className: 'cmp_sortBtn',
+                      title: translate('picker.sortDown'),
+                      'aria-label': `${translate('picker.sortDown')} ${sec.title}`,
+                      disabled: idx === sortableSections.length - 1,
+                      onClick: () => moveSortGroup(idx, idx + 1),
+                    }, '↓'),
+                  ),
+                )
+              }),
+            ),
+      )
 
       const teamPane = h('div', { className: 'cmp_manager' },
         h('div', { className: 'cmp_teamPane' },
@@ -1567,12 +2111,26 @@ window.__ModuleLoader__.load({
                 onClick: () => updatePrefs((prev) => ({ ...prev, mode: m.id })),
               }, m.label)),
             ),
-            h('button', {
-              type: 'button',
-              className: 'cmp_favToggle',
-              'data-active': favOnly ? 'true' : undefined,
-              onClick: () => setFavOnly((v) => !v),
-            }, favOnly ? '★' : '☆', ' ', translate('picker.favoriteOnly')),
+            h('div', { className: 'cmp_modeActions' },
+              h('button', {
+                type: 'button',
+                className: 'cmp_sortToggle',
+                title: translate('picker.sortGroupsTip'),
+                disabled: sortableSections.length < 2,
+                onClick: () => {
+                  setSorting(true)
+                  setConfirmResetSort(false)
+                  setManaging(false)
+                  setTeamView(false)
+                },
+              }, '↕ ', translate('picker.sortGroups')),
+              h('button', {
+                type: 'button',
+                className: 'cmp_favToggle',
+                'data-active': favOnly ? 'true' : undefined,
+                onClick: () => setFavOnly((v) => !v),
+              }, favOnly ? '★' : '☆', ' ', translate('picker.favoriteOnly')),
+            ),
           ),
         ) : null,
 
@@ -1631,6 +2189,8 @@ window.__ModuleLoader__.load({
                 onClick: handleResetClick,
               }, confirmReset ? translate('picker.confirmReset') : translate('picker.resetDefaults')),
             )
+          : sorting
+            ? sortPane
           : teamView
             ? teamPane
             : h('div', { className: 'cmp_list', ref: listRef, role: 'menu' },
@@ -1666,7 +2226,7 @@ window.__ModuleLoader__.load({
                         },
                           h('span', { className: 'cmp_groupChevron', 'data-collapsed': isCollapsed ? 'true' : undefined }, '▾'),
                           h('span', { className: 'cmp_groupDot', style: { background: sec.color } }),
-                          h('span', { className: 'cmp_groupTitle' }, sec.title),
+                          h('span', { className: 'cmp_groupTitle', title: sec.title }, sec.title),
                           h('span', { className: 'cmp_groupCount' }, String(sec.items.length)),
                         ),
                         !isCollapsed ? sec.items.map((item) => {
@@ -1677,7 +2237,10 @@ window.__ModuleLoader__.load({
                           const pendingHere = busy && state.pending?.provider === item.group.id && state.pending?.model === item.model.id
                           const isFav = favSet.has(item.key)
                           const source = item.nameSource?.source
-                          const rowName = source && sec.id === `source:${source.id}` ? item.nameSource.name : item.cleanName
+                          const inSourceGroup = source && sec.id === `source:${source.id}`
+                          const rowParts = inSourceGroup ? splitDecoration(item.nameSource.name) : null
+                          const rowName = rowParts ? rowParts.name || item.nameSource.name : item.cleanName
+                          const rowDecoration = rowParts ? rowParts.decoration : item.decoration
                           return h('div', {
                             key: rowKey,
                             role: 'menuitemradio',
@@ -1699,7 +2262,7 @@ window.__ModuleLoader__.load({
                               item.brand ? h(ModelBrandIcon, { brand: item.brand }) : null,
                               h('span', { className: 'cmp_itemName' }, rowName),
                               prefs.mode !== 'provider' ? h('span', { className: 'cmp_providerTag' }, item.group.provider.name) : null,
-                              item.decoration ? h('span', { className: 'cmp_decTag' }, item.decoration) : null,
+                              rowDecoration ? h('span', { className: 'cmp_decTag' }, rowDecoration) : null,
                             ),
                             h('div', { className: 'cmp_caps' },
                               ROW_CAP_DEFS.filter((c) => item.caps.has(c.id)).slice(0, 5).map((c) => h('span', {
@@ -1753,7 +2316,7 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'cmp_retry', onClick: () => { if (load) load() } }, translate('picker.retry')),
         ) : null,
 
-        teamEligible && !managing && !teamView ? h('button', {
+        teamEligible && !managing && !sorting && !teamView ? h('button', {
           type: 'button',
           className: 'cmp_teamRow',
           onClick: () => { setTeamView(true); setTeamConfirm(false); setTeamError(null) },
@@ -1772,17 +2335,28 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'cmp_footerBtn',
             onClick: () => {
+              if (sorting) {
+                setSorting(false)
+                setConfirmResetSort(false)
+                sortDragRef.current = null
+                setSortDrag(null)
+                return
+              }
               setManaging((v) => !v)
               setEditingGroupId(null)
               setConfirmReset(false)
             },
           },
-            h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round' },
-              h('path', { d: 'M2.5 4.5h11M2.5 11.5h11' }),
-              h('circle', { cx: '5.5', cy: '4.5', r: '1.5', fill: 'var(--dsw-alias-bg-base)' }),
-              h('circle', { cx: '10.5', cy: '11.5', r: '1.5', fill: 'var(--dsw-alias-bg-base)' }),
-            ),
-            h('span', null, managing ? translate('picker.backToList') : translate('picker.manageGroups')),
+            sorting
+              ? h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: '1.7', strokeLinecap: 'round', strokeLinejoin: 'round' },
+                  h('path', { d: 'M3.2 8.4L6.5 11.7L12.8 4.6' }),
+                )
+              : h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round' },
+                  h('path', { d: 'M2.5 4.5h11M2.5 11.5h11' }),
+                  h('circle', { cx: '5.5', cy: '4.5', r: '1.5', fill: 'var(--dsw-alias-bg-base)' }),
+                  h('circle', { cx: '10.5', cy: '11.5', r: '1.5', fill: 'var(--dsw-alias-bg-base)' }),
+                ),
+            h('span', null, sorting ? translate('picker.sortDone') : (managing ? translate('picker.backToList') : translate('picker.manageGroups'))),
           ),
           h('button', {
             type: 'button',
@@ -1814,7 +2388,7 @@ window.__ModuleLoader__.load({
           h('button', {
             type: 'button',
             ref: triggerRef,
-            className: 'cmp_trigger',
+            className: 'cmp_modelBtn',
             title: triggerTitle,
             disabled: locked === true,
             'aria-haspopup': 'listbox',
@@ -1830,6 +2404,10 @@ window.__ModuleLoader__.load({
               setEffortOpen(false)
               setOpen(true)
               setManaging(false)
+              setSorting(false)
+              setConfirmResetSort(false)
+              sortDragRef.current = null
+              setSortDrag(null)
               setEditingGroupId(null)
               setConfirmReset(false)
               setTeamView(false)
