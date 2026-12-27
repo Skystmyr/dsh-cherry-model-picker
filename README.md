@@ -21,7 +21,7 @@
 
 ## 安装
 
-要求 DSH `0.3.0-rc.4`（`engines.dsh` 为 `^0.3.0-rc.4`）。
+要求 DSH `>=0.3.0-rc.4`（`engines.dsh` 为 `>=0.3.0-rc.4`）。
 
 ```sh
 dsh plugin --profile desktop add github:Skystmyr/dsh-cherry-model-picker
